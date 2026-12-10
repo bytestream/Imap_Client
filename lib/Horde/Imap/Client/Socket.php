@@ -1144,6 +1144,13 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                     }
                 };
                 $this->_cmdQueue[] = $cmd;
+
+                /* With imapproxy, a client restored from this client's
+                 * serialized state may get the same server connection and
+                 * then trusts the extensions enabled here. */
+                if (!empty($this->_init['imapproxy'])) {
+                    $this->_keepUntilLogout(true);
+                }
             }
         }
     }
@@ -4261,6 +4268,7 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             }
 
             $this->_cmdQueue = array();
+            $this->_keepUntilLogout(false);
         }
 
         $cmd_list = array();

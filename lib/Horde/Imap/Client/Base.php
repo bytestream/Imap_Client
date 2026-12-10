@@ -166,6 +166,29 @@ implements Serializable, SplObserver
     protected $_temp = array();
 
     /**
+     * The clients in use, keyed by object ID, to log them out at the end of
+     * the process. Weak references, so that dropped clients can be freed.
+     * Null while no logout at the end of the process is pending.
+     *
+     * @var WeakReference[]|null
+     */
+    private static $_inUse;
+
+    /**
+     * The size of $_inUse at which freed clients are removed from it.
+     *
+     * @var integer
+     */
+    private static $_pruneAt = 0;
+
+    /**
+     * The clients kept until they log out, keyed by object ID.
+     *
+     * @var Horde_Imap_Client_Base[]
+     */
+    private static $_kept = array();
+
+    /**
      * Constructor.
      *
      * @param array $params   Configuration parameters:
@@ -305,7 +328,7 @@ implements Serializable, SplObserver
      */
     protected function _initOb()
     {
-        register_shutdown_function(array($this, 'shutdown'));
+        $this->_logoutAtShutdown();
 
         $this->_alerts = new Horde_Imap_Client_Base_Alerts();
         // @todo: Remove (BC)
@@ -336,6 +359,79 @@ implements Serializable, SplObserver
         try {
             $this->logout();
         } catch (Horde_Imap_Client_Exception $e) {
+        }
+    }
+
+    /**
+     * Throws an exception from a logout after the shutdown functions
+     * registered so far and the logout of the clients registered since, so
+     * that they still run.
+     *
+     * @param Throwable $e  The exception.
+     */
+    private static function _throwAtEnd(Throwable $e)
+    {
+        register_shutdown_function(static function () use ($e) {
+            if (isset(self::$_inUse)) {
+                self::_throwAtEnd($e);
+            } else {
+                throw $e;
+            }
+        });
+    }
+
+    /**
+     * Logs the client out at the end of the process, unless it is freed
+     * before.
+     */
+    private function _logoutAtShutdown()
+    {
+        if (!isset(self::$_inUse)) {
+            self::$_inUse = array();
+            self::$_pruneAt = 0;
+            register_shutdown_function(static function () {
+                $refs = self::$_inUse;
+                /* Clients that are created or log in from now on register
+                 * again. */
+                self::$_inUse = null;
+                foreach ($refs as $ref) {
+                    if ($ob = $ref->get()) {
+                        try {
+                            $ob->shutdown();
+                        } catch (Throwable $e) {
+                            self::_throwAtEnd($e);
+                        }
+                    }
+                }
+            });
+        }
+
+        /* Freed clients are removed here, not in a destructor that a
+         * subclass might override, and only once the list has doubled. */
+        if (count(self::$_inUse) >= self::$_pruneAt) {
+            foreach (self::$_inUse as $id => $ref) {
+                if (!$ref->get()) {
+                    unset(self::$_inUse[$id]);
+                }
+            }
+            self::$_pruneAt = 2 * count(self::$_inUse) + 1;
+        }
+
+        self::$_inUse[spl_object_id($this)] = WeakReference::create($this);
+    }
+
+    /**
+     * Keeps the client until it logs out, even if it is dropped, for state
+     * that only reaches the server with the logout.
+     *
+     * @param boolean $keep  Whether to keep the client.
+     */
+    protected function _keepUntilLogout($keep)
+    {
+        if ($keep) {
+            self::$_kept[spl_object_id($this)] = $this;
+        } else {
+            unset(self::$_kept[spl_object_id($this)]);
         }
     }
 
@@ -871,6 +967,12 @@ implements Serializable, SplObserver
         }
 
         $this->_isAuthenticated = true;
+
+        /* Not in the list if logged in again after the logout at the end of
+         * the process. */
+        if (!isset(self::$_inUse[spl_object_id($this)])) {
+            $this->_logoutAtShutdown();
+        }
     }
 
     /**
@@ -887,6 +989,8 @@ implements Serializable, SplObserver
      */
     public function logout()
     {
+        $this->_keepUntilLogout(false);
+
         if ($this->_isAuthenticated && $this->_connection->connected) {
             $this->_logout();
             $this->_connection->close();

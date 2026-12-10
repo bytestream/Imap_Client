@@ -1175,11 +1175,14 @@ class Horde_Imap_Client_Socket_Pop3 extends Horde_Imap_Client_Base
 
         if ($reset) {
             $this->_sendLine('RSET');
+            $this->_keepUntilLogout(false);
         } elseif ($delete) {
             foreach ($this->_getSeqIds($options['ids']) as $id) {
                 try {
                     $this->_sendLine('DELE ' . $id);
                     $this->_deleted[] = $id;
+                    /* Only QUIT applies the deletions. */
+                    $this->_keepUntilLogout(true);
 
                     unset(
                         $this->_temp['pop3cache'][self::MBOX_CACHE],

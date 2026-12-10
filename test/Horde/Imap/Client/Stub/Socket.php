@@ -48,6 +48,16 @@ class Horde_Imap_Client_Stub_Socket extends Horde_Imap_Client_Socket
         $this->_connection = $connection;
     }
 
+    public function setAuthenticated()
+    {
+        $this->_isAuthenticated = true;
+    }
+
+    public function setInit($key, $val)
+    {
+        $this->_setInit($key, $val);
+    }
+
     public function tryLogin($method)
     {
         return $this->_tryLogin($method);

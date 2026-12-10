@@ -22,9 +22,15 @@ extends Horde_Imap_Client_Socket_Connection_Socket
     /** @var array<string|false> */
     private $responses;
 
-    public function __construct(array $responses)
+    public function __construct(array $responses, $connected = false)
     {
         $this->responses = $responses;
+        $this->_connected = $connected;
+    }
+
+    public function close()
+    {
+        $this->_connected = false;
     }
 
     public function write($data, $eol = false)

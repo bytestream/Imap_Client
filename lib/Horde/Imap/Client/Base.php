@@ -166,6 +166,15 @@ implements Serializable, SplObserver
     protected $_temp = array();
 
     /**
+     * The clients in use, keyed by object ID, to log them out at the end of
+     * the process. Weak references, so that dropped clients can be freed.
+     * Null until the first client registers the shutdown function.
+     *
+     * @var WeakReference[]|null
+     */
+    private static $_inUse;
+
+    /**
      * Constructor.
      *
      * @param array $params   Configuration parameters:
@@ -305,7 +314,7 @@ implements Serializable, SplObserver
      */
     protected function _initOb()
     {
-        register_shutdown_function(array($this, 'shutdown'));
+        $this->_logoutAtShutdown();
 
         $this->_alerts = new Horde_Imap_Client_Base_Alerts();
         // @todo: Remove (BC)
@@ -340,10 +349,48 @@ implements Serializable, SplObserver
     }
 
     /**
+     * Logs the client out at the end of the process, also after a fatal
+     * error, which skips destructors.
+     */
+    private function _logoutAtShutdown()
+    {
+        if (!isset(self::$_inUse)) {
+            self::$_inUse = array();
+            register_shutdown_function(static function () {
+                foreach (self::$_inUse as $ref) {
+                    if ($ob = $ref->get()) {
+                        $ob->shutdown();
+                    }
+                }
+            });
+        }
+
+        self::$_inUse[spl_object_id($this)] = WeakReference::create($this);
+    }
+
+    /**
+     * Logs the client out when it is freed. Subclasses that define a
+     * destructor must call this one.
+     */
+    public function __destruct()
+    {
+        unset(self::$_inUse[spl_object_id($this)]);
+        try {
+            $this->shutdown();
+        } catch (Throwable $e) {
+            /* The cycle collector runs the destructor from unrelated code,
+             * which must not get this exception. */
+        }
+    }
+
+    /**
      * This object can not be cloned.
      */
     public function __clone()
     {
+        /* The destructor still runs on the failed clone, which shares the
+         * connection of this client. */
+        $this->_isAuthenticated = false;
         throw new LogicException('Object cannot be cloned.');
     }
 

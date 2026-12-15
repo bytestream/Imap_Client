@@ -62,19 +62,6 @@ class Horde_Imap_Client_Base_Debug
         $this->_stream = is_resource($debug)
             ? $debug
             : @fopen($debug, 'a');
-        register_shutdown_function(array($this, 'shutdown'));
-    }
-
-    /**
-     * Shutdown function.
-     */
-    public function shutdown()
-    {
-        if (is_resource($this->_stream)) {
-            fflush($this->_stream);
-            fclose($this->_stream);
-            $this->_stream = null;
-        }
     }
 
     /**

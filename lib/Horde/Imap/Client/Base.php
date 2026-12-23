@@ -2882,13 +2882,17 @@ implements Serializable, SplObserver
 
         $ids = $this->resolveIds($mailbox, $opts['ids']);
 
-        $squery = new Horde_Imap_Client_Search_Query();
-        $squery->ids($ids);
-        $search = $this->search($mailbox, $squery, array(
-            'nocache' => true
-        ));
+        $found = array();
+        foreach ($ids->split($this->_capability()->cmdlength) as $val) {
+            $squery = new Horde_Imap_Client_Search_Query();
+            $squery->ids($this->getIdsOb($val));
+            $search = $this->search($mailbox, $squery, array(
+                'nocache' => true
+            ));
+            $found[] = $search['match']->ids;
+        }
 
-        return $this->getIdsOb(array_diff($ids->ids, $search['match']->ids));
+        return $this->getIdsOb(array_diff($ids->ids, array_merge(...$found)));
     }
 
     /**

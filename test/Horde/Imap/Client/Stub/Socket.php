@@ -145,4 +145,42 @@ class Horde_Imap_Client_Stub_Socket extends Horde_Imap_Client_Socket
         return $this->_vanished($modseq, $ids);
     }
 
+    public $searches = array();
+
+    public $searchMatch = null;
+
+    public function search($mailbox, $query = null, array $options = array())
+    {
+        if ($this->searchMatch === null) {
+            return parent::search($mailbox, $query, $options);
+        }
+
+        $sent = $query->build($this)['query'];
+        $this->searches[] = strval($sent);
+        $ids = new Horde_Imap_Client_Ids(str_replace('UID ', '', strval($sent)));
+
+        return array('match' => new Horde_Imap_Client_Ids(array_intersect($ids->ids, $this->searchMatch)));
+    }
+
+    public function login()
+    {
+        if ($this->searchMatch === null) {
+            parent::login();
+        }
+    }
+
+    public function openMailbox($mailbox, $mode = Horde_Imap_Client::OPEN_AUTO)
+    {
+        if ($this->searchMatch === null) {
+            parent::openMailbox($mailbox, $mode);
+        }
+    }
+
+    public function doVanishedSearch(array $existing, Horde_Imap_Client_Ids $ids)
+    {
+        $this->searchMatch = $existing;
+        $this->_init['capability'] = new Horde_Imap_Client_Data_Capability_Imap();
+        return $this->vanished(new Horde_Imap_Client_Mailbox('INBOX'), 1, array('ids' => $ids));
+    }
+
 }

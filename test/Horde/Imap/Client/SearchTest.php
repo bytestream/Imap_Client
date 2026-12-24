@@ -692,4 +692,23 @@ class Horde_Imap_Client_SearchTest extends \PHPUnit\Framework\TestCase
         return $res['query']->escape();
     }
 
+    /**
+     * @dataProvider invalidFlagProvider
+     */
+    public function testInvalidFlagIsRejected($flag)
+    {
+        $ob = new Horde_Imap_Client_Search_Query();
+
+        $this->expectException(Horde_Imap_Client_Data_Format_Exception::class);
+        $ob->flag($flag);
+    }
+
+    public function invalidFlagProvider()
+    {
+        return array(
+            array("foo\r\nbar"),
+            array("foo\0"),
+            array('[work]')
+        );
+    }
 }

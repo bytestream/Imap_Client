@@ -85,6 +85,47 @@ class Horde_Imap_Client_SocketReadTimeoutTest extends \PHPUnit\Framework\TestCas
     }
 
     /**
+     * @dataProvider unconfirmedLoginProvider
+     */
+    public function testLoginStopsWhenServerDoesNotConfirmDigestMd5($response, $code)
+    {
+        $connection = new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1 AUTH=DIGEST-MD5 AUTH=PLAIN',
+            '1 OK CAPABILITY completed.',
+            '+ ' . base64_encode('nonce="nonce",algorithm=md5-sess'),
+            $response,
+        ));
+
+        $socket = $this->createSocket($connection, 0);
+
+        try {
+            $socket->login();
+            $this->fail('login() must fail.');
+        } catch (Horde_Imap_Client_Exception $e) {
+            $this->assertSame($code, $e->getCode());
+        }
+
+        $this->assertFalse($socket->hasConnection());
+        // The last line answers the challenge, no other mechanism follows.
+        $this->assertCount(3, $connection->written);
+        $this->assertSame('2 AUTHENTICATE DIGEST-MD5', $connection->written[1]);
+    }
+
+    public function unconfirmedLoginProvider()
+    {
+        return array(
+            array(
+                '+ ' . base64_encode('rspauth=wrong'),
+                Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED
+            ),
+            array(
+                '2 OK Logged in.',
+                Horde_Imap_Client_Exception::SERVER_READERROR
+            )
+        );
+    }
+
+    /**
      * Without this, the next mechanism's command goes into the abandoned
      * AUTHENTICATE as continuation data, or to a dropped connection.
      */
@@ -179,6 +220,32 @@ class Horde_Imap_Client_SocketReadTimeoutTest extends \PHPUnit\Framework\TestCas
             '4 OK CAPABILITY completed.',
             '5 ' . $response,
         )));
+    }
+
+    public function testRepeatedLoginStopsWhenServerEndsItTooEarly()
+    {
+        $socket = $this->createSocket(new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1 AUTH=CRAM-MD5',
+            '1 OK CAPABILITY completed.',
+            '+ ' . self::CRAM_CHALLENGE,
+            '2 OK [CAPABILITY IMAP4rev1 AUTH=CRAM-MD5] Logged in.',
+        )), 0);
+        $socket->login();
+        $socket->logout();
+
+        $socket->setConnection(new Horde_Imap_Client_Stub_Connection(array(
+            '3 OK Logged in.',
+        )));
+        $socket->nextConnection = new Horde_Imap_Client_Stub_Connection(array());
+
+        try {
+            $socket->login();
+            $this->fail('login() must fail.');
+        } catch (Horde_Imap_Client_Exception $e) {
+            $this->assertSame(Horde_Imap_Client_Exception::SERVER_READERROR, $e->getCode());
+        }
+
+        $this->assertSame(array(), $socket->nextConnection->written);
     }
 
     public function testSearchIsNotRepeatedWhenConnectionWasDropped()

@@ -130,4 +130,21 @@ extends \PHPUnit\Framework\TestCase
         );
     }
 
+    /**
+     * @dataProvider lineBreakProvider
+     */
+    public function testLineBreakInAtomIsRejected($string)
+    {
+        $this->expectException(Horde_Imap_Client_Data_Format_Exception::class);
+        new Horde_Imap_Client_Data_Format_List($string);
+    }
+
+    public function lineBreakProvider()
+    {
+        return array(
+            array("foo\rbar"),
+            array("foo\nbar"),
+            array("foo\0bar")
+        );
+    }
 }

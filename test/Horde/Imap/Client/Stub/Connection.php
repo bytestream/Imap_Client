@@ -42,6 +42,11 @@ extends Horde_Imap_Client_Socket_Connection_Socket
         }
     }
 
+    public function writeLiteral($data, $length, $binary = false)
+    {
+        $this->write((string)$data, false);
+    }
+
     public function read($size = null)
     {
         if (!$this->responses) {

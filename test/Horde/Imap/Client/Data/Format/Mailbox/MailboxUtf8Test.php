@@ -111,4 +111,23 @@ extends Horde_Imap_Client_Data_Format_Mailbox_TestBase
         new $this->cname("foo\1");
     }
 
+    /**
+     * @dataProvider lineBreakProvider
+     */
+    public function testLineBreakIsRejected($name)
+    {
+        $this->expectException(Horde_Imap_Client_Data_Format_Exception::class);
+        new $this->cname($name);
+    }
+
+    public function lineBreakProvider()
+    {
+        return array(
+            array("foo\r\nbar"),
+            array("foo\0bar"),
+            // Not valid UTF-8.
+            array("foo\r\nbar\xff")
+        );
+    }
+
 }

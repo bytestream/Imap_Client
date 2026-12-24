@@ -107,6 +107,101 @@ class Horde_Imap_Client_SocketReadTimeoutTest extends \PHPUnit\Framework\TestCas
         );
     }
 
+    /**
+     * @dataProvider refusedLoginProvider
+     */
+    public function testLoginReportsWrongPasswordWhenConnectionWasDroppedLater($response)
+    {
+        $socket = $this->createSocket(new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1 AUTH=CRAM-MD5',
+            '1 OK CAPABILITY completed.',
+            '2 ' . $response,
+            Horde_Imap_Client_Stub_Connection::READ_TIMEOUT,
+        )), 0);
+
+        $this->expectException(Horde_Imap_Client_Exception::class);
+        $this->expectExceptionCode(Horde_Imap_Client_Exception::LOGIN_AUTHENTICATIONFAILED);
+        $socket->login();
+    }
+
+    public function refusedLoginProvider()
+    {
+        return array(
+            array('NO [AUTHENTICATIONFAILED] Authentication failed.'),
+            array('NO Login failed.'),
+        );
+    }
+
+    public function testLoginReportsFailedServerVerification()
+    {
+        $connection = new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1 AUTH=XOAUTH2 AUTH=SCRAM-SHA-1 AUTH=CRAM-MD5',
+            '1 OK CAPABILITY completed.',
+            '+ ',
+            '2 NO Login failed.',
+            '+ ',
+            '+ ' . base64_encode('r=nonce,s=c2FsdA==,i=1'),
+            '+ ' . base64_encode('v=signature'),
+        ));
+        $socket = $this->createSocket($connection, 0);
+        $socket->setParam('xoauth2_token', 'token');
+
+        $this->expectException(Horde_Imap_Client_Exception::class);
+        $this->expectExceptionCode(Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED);
+        $socket->login();
+    }
+
+    public function testRepeatedLoginUsesNewConnectionWhenConnectionWasDropped()
+    {
+        $connection = new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1',
+            '4 OK CAPABILITY completed.',
+            '5 OK [CAPABILITY IMAP4rev1] Logged in.',
+        ));
+
+        $this->loginAgainAfterReadTimeout($connection);
+
+        $this->assertSame(
+            array('4 CAPABILITY', '5 LOGIN tim tanstaaftanstaaf'),
+            $connection->written
+        );
+    }
+
+    /**
+     * @dataProvider refusedLoginProvider
+     */
+    public function testRepeatedLoginReportsWrongPasswordOnNewConnection($response)
+    {
+        $this->expectException(Horde_Imap_Client_Exception::class);
+        $this->expectExceptionCode(Horde_Imap_Client_Exception::LOGIN_AUTHENTICATIONFAILED);
+        $this->loginAgainAfterReadTimeout(new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1',
+            '4 OK CAPABILITY completed.',
+            '5 ' . $response,
+        )));
+    }
+
+    public function testSearchIsNotRepeatedWhenConnectionWasDropped()
+    {
+        $connection = new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1 ESEARCH',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1 ESEARCH] Logged in.',
+            '* 1 EXISTS',
+            '3 OK [READ-ONLY] EXAMINE completed.',
+            Horde_Imap_Client_Stub_Connection::READ_TIMEOUT,
+        ));
+        $socket = $this->createSocket($connection, 0);
+        $query = new Horde_Imap_Client_Search_Query();
+        $query->charset('UTF-8', false);
+        $query->text('été', false);
+
+        $this->assertReadTimeout(function () use ($socket, $query) {
+            $socket->search('INBOX', $query);
+        });
+        $this->assertSame('4 UID SEARCH RETURN (ALL COUNT) CHARSET UTF-8 TEXT {5}', end($connection->written));
+    }
+
     public function testNewConnectionTreatsByeAsDisconnect()
     {
         $socket = $this->createSocket(
@@ -129,6 +224,27 @@ class Horde_Imap_Client_SocketReadTimeoutTest extends \PHPUnit\Framework\TestCas
         } catch (Horde_Imap_Client_Exception $e) {
             $this->assertSame(Horde_Imap_Client_Exception::DISCONNECT, $e->getCode());
         }
+    }
+
+    /**
+     * Logs in and out, and then again: first on a connection that times out,
+     * then on the given one.
+     */
+    private function loginAgainAfterReadTimeout(Horde_Imap_Client_Stub_Connection $connection)
+    {
+        $socket = $this->createSocket(new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1] Logged in.',
+        )), 0);
+        $socket->login();
+        $socket->logout();
+
+        $socket->setConnection(new Horde_Imap_Client_Stub_Connection(array(
+            Horde_Imap_Client_Stub_Connection::READ_TIMEOUT,
+        )));
+        $socket->nextConnection = $connection;
+        $socket->login();
     }
 
     private function assertReadTimeout(callable $command)

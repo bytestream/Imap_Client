@@ -144,4 +144,23 @@ extends Horde_Imap_Client_Url_TestBase
         );
     }
 
+    public function testUrlWithoutMailbox()
+    {
+        $errors = array();
+        set_error_handler(function ($errno, $errstr) use (&$errors) {
+            $errors[] = $errstr;
+            return true;
+        });
+        try {
+            $ob = new $this->classname();
+            $ob->hostspec = 'test.example.com';
+            $ob->protocol = 'imap';
+            $url = strval($ob);
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame(array(), $errors);
+        $this->assertSame('imap://test.example.com/', $url);
+    }
 }

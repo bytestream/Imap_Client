@@ -376,6 +376,30 @@ class Horde_Imap_Client_SocketTest extends \PHPUnit\Framework\TestCase
         $this->assertSame('', $ns['']->delimiter);
     }
 
+    public function testNamespaceOfServerIsNotAddedAgain()
+    {
+        $client = $this->getMockBuilder(Horde_Imap_Client_Stub_Socket::class)
+            ->setConstructorArgs(array(array(
+                'password' => 'foo',
+                'username' => 'bar'
+            )))
+            ->onlyMethods(array('login', '_getNamespaces', 'listMailboxes'))
+            ->getMock();
+        $shared = new Horde_Imap_Client_Data_Namespace();
+        $shared->name = 'shared/';
+        $client->method('_getNamespaces')
+            ->willReturn(new Horde_Imap_Client_Namespace_List(array($shared)));
+        $client->expects($this->once())
+            ->method('listMailboxes')
+            ->with(array(1 => 'other/'))
+            ->willReturn(array('other/' => array('delimiter' => '/')));
+
+        $ns = $client->getNamespaces(array('shared/', 'other/'), array('ob_return' => true));
+        $this->assertSame(array('shared/', 'other/'), array_keys(iterator_to_array($ns)));
+        $this->assertFalse($ns['shared/']->hidden);
+        $this->assertTrue($ns['other/']->hidden);
+    }
+
     public function testVanishedCommand()
     {
         // 200 non-consecutive 4-digit UIDs, fits in one 2000-octet command.

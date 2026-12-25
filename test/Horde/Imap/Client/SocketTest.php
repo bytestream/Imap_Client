@@ -30,6 +30,7 @@ class Horde_Imap_Client_SocketTest extends \PHPUnit\Framework\TestCase
     public function setUp(): void
     {
         parent::setUp();
+        require_once __DIR__ . '/Stub/Connection.php';
         require_once __DIR__ . '/Stub/Socket.php';
 
         $this->test_ob = new Horde_Imap_Client_Stub_Socket(array(
@@ -374,6 +375,43 @@ class Horde_Imap_Client_SocketTest extends \PHPUnit\Framework\TestCase
 
         $ns = $client->getNamespaces(array(), array('ob_return' => true));
         $this->assertSame('', $ns['']->delimiter);
+    }
+
+    public function testExtensionsAreEnabledAgainAfterReconnect()
+    {
+        $socket = new Horde_Imap_Client_Stub_Socket(array(
+            'cache' => array(
+                'backend' => new Horde_Imap_Client_Cache_Backend_Null()
+            ),
+            'password' => 'foo',
+            'username' => 'bar'
+        ));
+        $socket->setConnection(new Horde_Imap_Client_Stub_Connection(array(
+            '* CAPABILITY IMAP4rev1 QRESYNC',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1 QRESYNC] Logged in.',
+            '* ENABLED QRESYNC',
+            '3 OK ENABLE completed.',
+            '4 OK NOOP completed.',
+        )));
+        $socket->login();
+        $socket->noop();
+        $socket->logout();
+
+        $connection = new Horde_Imap_Client_Stub_Connection(array(
+            '5 OK Logged in.',
+            '* ENABLED QRESYNC',
+            '6 OK ENABLE completed.',
+            '7 OK NOOP completed.',
+        ));
+        $socket->setConnection($connection);
+        $socket->login();
+        $socket->noop();
+
+        $this->assertSame(
+            array('5 LOGIN bar foo', '6 ENABLE QRESYNC', '7 NOOP'),
+            $connection->written
+        );
     }
 
     public function testVanishedCommand()

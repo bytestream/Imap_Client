@@ -51,6 +51,8 @@ class Horde_Imap_Client_AuthTest extends \PHPUnit\Framework\TestCase
             $c['expected'],
             $ob->response
         );
+        $this->assertTrue($ob->parseServerFinalMessage($c['final']));
+        $this->assertFalse($ob->parseServerFinalMessage('rspauth=' . $c['expected']));
     }
 
     public function digestMd5Provider()
@@ -65,7 +67,8 @@ class Horde_Imap_Client_AuthTest extends \PHPUnit\Framework\TestCase
                     'hostname' => 'elwood.innosoft.com',
                     'service' => 'imap',
                     'cnonce' => 'OA6MHXh6VqTrRk',
-                    'expected' => 'd388dad90d4bbd760a152321f2143af7'
+                    'expected' => 'd388dad90d4bbd760a152321f2143af7',
+                    'final' => 'rspauth=ea40f60335c427b5527b84dbabcdfffd'
                 )
             )
         );

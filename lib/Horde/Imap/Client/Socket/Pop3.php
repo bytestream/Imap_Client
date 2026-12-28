@@ -446,7 +446,9 @@ class Horde_Imap_Client_Socket_Pop3 extends Horde_Imap_Client_Base
 
             // RFC 1939 [7]
             $this->_sendLine('APOP ' . $username . ' ' .
-                hash('md5', $this->_temp['pop3timestamp'] . $password));
+                hash('md5', $this->_temp['pop3timestamp'] . $password), array(
+                'debug' => sprintf('APOP [Digest (username: %s)]', $username)
+            ));
             break;
 
         case 'USER':

@@ -789,8 +789,10 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
             $cmd = $this->_authInitialResponse(
                 $method,
-                base64_encode($scram->getClientFirstMessage())
+                base64_encode($scram->getClientFirstMessage()),
+                $username
             );
+            $cmd->debug[] = sprintf('[AUTHENTICATE Response (username: %s)]', $username);
 
             $cmd->add(
                 new Horde_Imap_Client_Interaction_Command_Continuation(function($ob) use ($scram) {
@@ -829,7 +831,8 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             // Google XOAUTH2
             $cmd = $this->_authInitialResponse(
                 $method,
-                $this->getParam('xoauth2_token')
+                $this->getParam('xoauth2_token'),
+                $username
             );
 
             /* This is an optional command continuation. XOAUTH2 will return
@@ -4406,6 +4409,14 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             $data->startTimer();
         }
 
+        /* Each step of a command uses one debug message. */
+        if (!is_null($debug_msg = array_shift($cmd->debug))) {
+            $this->_debug->client(
+                (($cmd == $data) ? $cmd->tag . ' ' : '') . $debug_msg
+            );
+            $this->_connection->client_debug = false;
+        }
+
         foreach ($data as $key => $val) {
             if ($val instanceof Horde_Imap_Client_Interaction_Command_Continuation) {
                 $this->_connection->write('', true);
@@ -4422,13 +4433,6 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                     $val->getCommands($cmd_continuation)
                 );
                 continue;
-            }
-
-            if (!is_null($debug_msg = array_shift($cmd->debug))) {
-                $this->_debug->client(
-                    (($cmd == $data) ? $cmd->tag . ' ' : '') .  $debug_msg
-                );
-                $this->_connection->client_debug = false;
             }
 
             if ($key) {

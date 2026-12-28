@@ -1,7 +1,6 @@
 <?php
 /**
- * Tests for clients that log in again after the connection was lost during
- * an earlier login.
+ * Tests for clients that connect more than once.
  *
  * @author     David Dreschner
  * @category   Horde
@@ -58,17 +57,41 @@ class Horde_Imap_Client_SocketReconnectTest extends \PHPUnit\Framework\TestCase
         );
     }
 
+    public function testPreauthenticatedConnection()
+    {
+        $socket = new Horde_Imap_Client_Socket(array(
+            'hostspec' => '127.0.0.1',
+            'password' => 'pass',
+            'port' => $this->startServer('LOGIN', 'PREAUTH'),
+            'username' => 'user',
+        ));
+
+        $socket->login();
+        $this->assertTrue($socket->capability->query('IDLE'));
+
+        $socket->logout();
+        $socket->login();
+        $this->assertTrue($socket->capability->query('IDLE'));
+    }
+
     /**
      * @return integer  The port of the server.
      */
-    private function startServer($lastCommand)
+    private function startServer($lastCommand, $greeting = 'OK')
     {
         if (PHP_SAPI !== 'cli') {
             $this->markTestSkipped('Runs a script with the PHP CLI.');
         }
 
         $this->server = proc_open(
-            array(PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/login_server.php', $lastCommand),
+            array(
+                PHP_BINARY,
+                '-d',
+                'display_errors=stderr',
+                __DIR__ . '/fixtures/login_server.php',
+                $lastCommand,
+                $greeting
+            ),
             array(1 => array('pipe', 'w')),
             $pipes
         );

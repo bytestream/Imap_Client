@@ -1146,6 +1146,14 @@ class Horde_Imap_Client_Socket_Pop3 extends Horde_Imap_Client_Base
     }
 
     /**
+     * @throws Horde_Imap_Client_Exception_NoSupportPop3
+     */
+    protected function _fetchChanges($modseq, Horde_Imap_Client_Ids $ids)
+    {
+        throw new Horde_Imap_Client_Exception_NoSupportPop3('CONDSTORE commands');
+    }
+
+    /**
      * @param array $options  Additional options. This driver does not support
      *                        'unchangedsince'.
      */

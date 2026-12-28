@@ -36,6 +36,14 @@ class Horde_Imap_Client_Base_Mailbox
     public $map;
 
     /**
+     * Highest MODSEQ of all reported messages. It is higher than
+     * STATUS_HIGHESTMODSEQ if the server delays the report of a deletion.
+     *
+     * @var integer
+     */
+    public $modseq;
+
+    /**
      * Is mailbox opened?
      *
      * @var boolean
@@ -166,6 +174,15 @@ class Horde_Imap_Client_Base_Mailbox
     }
 
     /**
+     * Mark the SYNC lists as incomplete. Horde_Imap_Client_Data_Sync then asks
+     * the server for the changes.
+     */
+    public function invalidateSync()
+    {
+        $this->_status[Horde_Imap_Client::STATUS_SYNCMODSEQ] = 0;
+    }
+
+    /**
      * Reset the mailbox information.
      */
     public function reset()
@@ -181,6 +198,7 @@ class Horde_Imap_Client_Base_Mailbox
         }
 
         $this->map = new Horde_Imap_Client_Ids_Map();
+        $this->modseq = 0;
         $this->open = $this->sync = false;
     }
 

@@ -136,7 +136,7 @@ class Horde_Imap_Client_Stub_Socket extends Horde_Imap_Client_Socket
 
     public function fetch($mailbox, $query, array $options = array())
     {
-        return $this->fetch_results;
+        return $this->fetch_results ?? parent::fetch($mailbox, $query, $options);
     }
 
     public function doVanishedPipeline($modseq, Horde_Imap_Client_Ids $ids) {

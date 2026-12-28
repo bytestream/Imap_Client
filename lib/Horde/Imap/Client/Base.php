@@ -4055,8 +4055,8 @@ implements Serializable, SplObserver
         $vanished = $this->vanished($this->_selected, $modseq, array(
             'ids' => $uids_ob
         ));
-        if (!empty($vanished->ids)) {
-            $this->_deleteMsgs($this->_selected, $this->getIdsOb($vanished->ids));
+        if (count($vanished)) {
+            $this->_deleteMsgs($this->_selected, $vanished);
         }
 
         $mbox_ob->sync = true;

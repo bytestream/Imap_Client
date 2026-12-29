@@ -800,7 +800,7 @@ implements Serializable, SplObserver
 
             /* Skip namespaces if we have already auto-detected them. Also,
              * hidden namespaces cannot be empty. */
-            $to_process = array_diff(array_filter($additional, 'strlen'), array_map('strlen', iterator_to_array($ns)));
+            $to_process = array_diff(array_filter($additional, 'strlen'), array_map('strval', iterator_to_array($ns)));
             if (!empty($to_process)) {
                 foreach ($this->listMailboxes($to_process, Horde_Imap_Client::MBOX_ALL, array('delimiter' => true)) as $key => $val) {
                     $ob = new Horde_Imap_Client_Data_Namespace();

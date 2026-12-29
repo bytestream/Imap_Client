@@ -144,6 +144,10 @@ extends Horde_Imap_Client_Cache_Backend
                     foreach (array_keys(array_flip($val['slice'])) as $slice) {
                         $data = array();
                         foreach (array_keys($s['s'], $slice) as $uid) {
+                            if (!isset($d[$uid])) {
+                                unset($s['s'][$uid]);
+                                continue;
+                            }
                             $data[$uid] = is_array($d[$uid])
                                 ? serialize($d[$uid])
                                 : $d[$uid];

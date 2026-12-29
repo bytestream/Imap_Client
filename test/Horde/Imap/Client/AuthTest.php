@@ -117,4 +117,24 @@ class Horde_Imap_Client_AuthTest extends \PHPUnit\Framework\TestCase
         );
     }
 
+    /**
+     * @dataProvider invalidIterationCountProvider
+     */
+    public function testScramRejectsInvalidIterationCount($count)
+    {
+        $ob = new Horde_Imap_Client_Stub_Auth_Scram('user', 'pencil');
+        $ob->setNonce('nonce');
+
+        $this->assertFalse($ob->parseServerFirstMessage('r=nonce,s=c2FsdA==,i=' . $count));
+    }
+
+    public function invalidIterationCountProvider()
+    {
+        return array(
+            array('0'),
+            array('x'),
+            array('2000001')
+        );
+    }
+
 }

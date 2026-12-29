@@ -511,7 +511,6 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             try {
                 $resp = $this->_tryLogin($method);
                 $data = $resp->data;
-                $this->_setInit('authmethod', $method);
                 unset($this->_temp['referralcount']);
             } catch (Horde_Imap_Client_Exception_ServerResponse $e) {
                 $data = $e->resp_data;
@@ -557,7 +556,10 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             }
 
             if ($resp) {
-                return $this->_loginTasks($first_login, $resp->data);
+                $ret = $this->_loginTasks($first_login, $resp->data);
+                // Last: an interrupted first login must not count as completed.
+                $this->_setInit('authmethod', $method);
+                return $ret;
             }
         }
 
@@ -614,6 +616,11 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             );
             $e2->details = $e->details;
             throw $e2;
+        }
+
+        // An interrupted first login may have left capabilities behind.
+        if (empty($this->_init['authmethod'])) {
+            $this->_setInit('capability');
         }
 
         // If we already have capability information, don't re-set with
@@ -932,8 +939,11 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
         }
 
         $this->_temp['lang_queue'] = true;
-        $this->setLanguage();
-        unset($this->_temp['lang_queue']);
+        try {
+            $this->setLanguage();
+        } finally {
+            unset($this->_temp['lang_queue']);
+        }
 
         /* Only active QRESYNC/CONDSTORE if caching is enabled. */
         $enable = array();

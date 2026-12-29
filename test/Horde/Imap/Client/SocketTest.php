@@ -394,4 +394,25 @@ class Horde_Imap_Client_SocketTest extends \PHPUnit\Framework\TestCase
         $this->assertGreaterThan(1, count($this->test_ob->capturedPipeline));
     }
 
+    public function testVanishedSearchWithoutQresync()
+    {
+        $ids = new Horde_Imap_Client_Ids(range(1001, 1399, 2));
+        $vanished = $this->test_ob->doVanishedSearch(range(1003, 1399, 2), $ids);
+
+        $this->assertCount(1, $this->test_ob->searches);
+        $this->assertEquals(array(1001), $vanished->ids);
+    }
+
+    public function testVanishedSearchWithoutQresyncChunks()
+    {
+        // 5000 non-consecutive 5-digit UIDs, far beyond the 2000-octet limit.
+        $uids = range(10001, 19999, 2);
+        $gone = array(10001, 14001, 19999);
+        $vanished = $this->test_ob->doVanishedSearch(array_diff($uids, $gone), new Horde_Imap_Client_Ids($uids));
+
+        $this->assertGreaterThan(1, count($this->test_ob->searches));
+        $this->assertLessThan(2100, max(array_map('strlen', $this->test_ob->searches)));
+        $this->assertEqualsCanonicalizing($gone, $vanished->ids);
+    }
+
 }

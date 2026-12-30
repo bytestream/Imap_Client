@@ -2605,6 +2605,11 @@ implements Serializable, SplObserver
             );
         }
 
+        /* Cached flags can be outdated if the mailbox isn't sync'd. */
+        if (!$mbox_ob->sync) {
+            unset($cf[Horde_Imap_Client::FETCH_FLAGS]);
+        }
+
         /* Determine if caching is available and if anything in $query is
          * cacheable. */
         foreach ($cf as $k => $v) {
@@ -2900,6 +2905,19 @@ implements Serializable, SplObserver
      * @return Horde_Imap_Client_Ids  List of UIDs that have vanished.
      */
     abstract protected function _vanished($modseq, Horde_Imap_Client_Ids $ids);
+
+    /**
+     * Update the cached flags of all messages that changed since a MODSEQ.
+     *
+     * @param integer $modseq             Mod-sequence value.
+     * @param Horde_Imap_Client_Ids $ids  UIDs.
+     *
+     * @return Horde_Imap_Client_Ids  List of UIDs that have vanished (QRESYNC
+     *                                only).
+     *
+     * @throws Horde_Imap_Client_Exception
+     */
+    abstract protected function _fetchChanges($modseq, Horde_Imap_Client_Ids $ids);
 
     /**
      * Store message flag data (see RFC 3501 [6.4.6]).
@@ -3705,6 +3723,8 @@ implements Serializable, SplObserver
      *
      * @param Horde_Imap_Client_Fetch_Results $data  The fetch results.
      *
+     * @return boolean  True if flags were updated.
+     *
      * @throws Horde_Imap_Client_Exception
      */
     protected function _updateCache(Horde_Imap_Client_Fetch_Results $data)
@@ -3713,7 +3733,7 @@ implements Serializable, SplObserver
             empty($this->_selected) ||
             !count($data) ||
             !$this->_initCache(true)) {
-            return;
+            return false;
         }
 
         $c = $this->getParam('cache');
@@ -3722,7 +3742,7 @@ implements Serializable, SplObserver
                 'CACHE: Ignoring FETCH data [%s]',
                 $this->_selected
             ));
-            return;
+            return false;
         }
 
         /* Optimization: we can directly use getStatus() here since we know
@@ -3731,7 +3751,7 @@ implements Serializable, SplObserver
         $highestmodseq = $mbox_ob->getStatus(Horde_Imap_Client::STATUS_HIGHESTMODSEQ);
         $uidvalidity = $mbox_ob->getStatus(Horde_Imap_Client::STATUS_UIDVALIDITY);
 
-        $mapping = $modseq = $tocache = array();
+        $flag_uids = $mapping = $tocache = array();
         if (count($data)) {
             $cf = $this->_cacheFields();
         }
@@ -3740,7 +3760,7 @@ implements Serializable, SplObserver
             /* It is possible that we received FETCH information that doesn't
              * contain UID data. This is uncacheable so don't process. */
             if (!($uid = $v->getUid())) {
-                return;
+                continue;
             }
 
             $tmp = array();
@@ -3758,7 +3778,7 @@ implements Serializable, SplObserver
 
                     case Horde_Imap_Client::FETCH_FLAGS:
                         if ($highestmodseq) {
-                            $modseq[$uid] = $v->getModSeq();
+                            $flag_uids[] = $uid;
                             $tmp[$val] = $v->getFlags();
                         }
                         break;
@@ -3801,10 +3821,12 @@ implements Serializable, SplObserver
             $this->_mailboxOb()->map->update($mapping);
         }
 
-        if (!empty($modseq)) {
-            $this->_updateModSeq(max(array_merge($modseq, array($highestmodseq))));
-            $mbox_ob->setStatus(Horde_Imap_Client::STATUS_SYNCFLAGUIDS, array_keys($modseq));
+        if (!empty($flag_uids)) {
+            $mbox_ob->setStatus(Horde_Imap_Client::STATUS_SYNCFLAGUIDS, $flag_uids);
+            return true;
         }
+
+        return false;
     }
 
     /**
@@ -3914,8 +3936,9 @@ implements Serializable, SplObserver
         $status = $this->status($this->_selected, Horde_Imap_Client::STATUS_HIGHESTMODSEQ | Horde_Imap_Client::STATUS_UIDVALIDITY);
 
         /* Search caching requires MODSEQ, which may not be active for a
-         * mailbox. */
-        if (empty($status['highestmodseq'])) {
+         * mailbox, and a sync token that covers all reported changes. */
+        if (empty($status['highestmodseq']) ||
+            ($this->_mailboxOb()->modseq > $status['highestmodseq'])) {
             return null;
         }
 
@@ -3984,12 +4007,13 @@ implements Serializable, SplObserver
     }
 
     /**
-     * Updates the cached MODSEQ value.
+     * Updates the cached MODSEQ value. It is only stored once the mailbox is
+     * sync'd. Otherwise, a failed sync would never be repeated.
      *
      * @param integer $modseq  MODSEQ value to store.
      *
-     * @return mixed  The MODSEQ of the old value if it was replaced (or false
-     *                if it didn't exist or is the same).
+     * @return mixed  The old value if it is lower than $modseq, 0 if it isn't
+     *                lower or doesn't exist, false if caching is unavailable.
      */
     protected function _updateModSeq($modseq)
     {
@@ -4016,7 +4040,7 @@ implements Serializable, SplObserver
         }
 
         /* $modseq can be 0 - NOMODSEQ - so don't store in that case. */
-        if ($set && $modseq) {
+        if ($set && $modseq && $mbox_ob->sync) {
             $this->_cache->setMetaData($this->_selected, $uidvalid, array(
                 self::CACHE_MODSEQ => $modseq
             ));
@@ -4034,15 +4058,32 @@ implements Serializable, SplObserver
         $mbox_ob = $this->_mailboxOb();
 
         /* Check that modseqs are available in mailbox. */
-        if (!($highestmodseq = $mbox_ob->getStatus(Horde_Imap_Client::STATUS_HIGHESTMODSEQ)) ||
-            !($modseq = $this->_updateModSeq($highestmodseq))) {
+        if (!($highestmodseq = $mbox_ob->getStatus(Horde_Imap_Client::STATUS_HIGHESTMODSEQ))) {
             $mbox_ob->sync = true;
-        }
-
-        if ($mbox_ob->sync) {
             return;
         }
 
+        /* This only returns the old value, as the mailbox isn't sync'd yet. */
+        $modseq = $this->_updateModSeq($highestmodseq);
+
+        if (!$modseq || $this->_syncChanges($modseq)) {
+            $mbox_ob->sync = true;
+            $this->_updateModSeq($highestmodseq);
+        }
+    }
+
+    /**
+     * Applies all changes since a MODSEQ to the cache of the current mailbox.
+     *
+     * @param integer $modseq  MODSEQ value of the cache.
+     *
+     * @return boolean  False if the sync failed, but the mailbox is usable.
+     *
+     * @throws Horde_Imap_Client_Exception
+     */
+    protected function _syncChanges($modseq)
+    {
+        $mbox_ob = $this->_mailboxOb();
         $uids_ob = $this->getIdsOb($this->_cache->get(
             $this->_selected,
             array(),
@@ -4051,34 +4092,57 @@ implements Serializable, SplObserver
         ));
 
         if (!count($uids_ob)) {
-            $mbox_ob->sync = true;
-            return;
+            /* Nothing is outdated, but the changes are unknown. */
+            $mbox_ob->invalidateSync();
+            return true;
         }
 
-        /* Are we caching flags? */
-        if (array_key_exists(Horde_Imap_Client::FETCH_FLAGS, $this->_cacheFields())) {
-            $fquery = new Horde_Imap_Client_Fetch_Query();
-            $fquery->flags();
+        $mailbox = $this->_selected;
+        $mode = $this->_mode;
 
-            /* Update flags in cache. Cache will be updated in _fetch(). */
-            $this->_fetch(new Horde_Imap_Client_Fetch_Results(), array(
-                array(
-                    '_query' => $fquery,
-                    'changedsince' => $modseq,
-                    'ids' => $uids_ob
-                )
+        try {
+            if ($this->_capability()->isEnabled('QRESYNC')) {
+                $vanished = $this->_fetchChanges($modseq, $uids_ob);
+            } else {
+                /* Are we caching flags? */
+                if (array_key_exists(Horde_Imap_Client::FETCH_FLAGS, $this->_cacheFields())) {
+                    $this->_fetchChanges($modseq, $uids_ob);
+                }
+
+                if ($this->_selected) {
+                    $vanished = $this->vanished($this->_selected, $modseq, array(
+                        'ids' => $uids_ob
+                    ));
+                }
+            }
+
+            if (!$this->_selected) {
+                /* The mailbox was closed, because the server reported a
+                 * MODSEQ without a UID. */
+                $this->_openMailbox($mailbox, $mode);
+                $mbox_ob->open = true;
+                throw new Horde_Imap_Client_Exception('The server reported a MODSEQ without a UID.');
+            }
+        } catch (Exception $e) {
+            /* A lost connection also unselects the mailbox. */
+            if (!$this->_selected) {
+                throw $e;
+            }
+
+            $this->_debug->info(sprintf(
+                'CACHE: Could not sync mailbox [%s]: %s',
+                $this->_selected,
+                $e->getMessage()
             ));
+            $mbox_ob->invalidateSync();
+            return false;
         }
 
-        /* Search for deleted messages, and remove from cache. */
-        $vanished = $this->vanished($this->_selected, $modseq, array(
-            'ids' => $uids_ob
-        ));
-        if (!empty($vanished->ids)) {
-            $this->_deleteMsgs($this->_selected, $this->getIdsOb($vanished->ids));
+        if (count($vanished)) {
+            $this->_deleteMsgs($this->_selected, $vanished);
         }
 
-        $mbox_ob->sync = true;
+        return true;
     }
 
     /**

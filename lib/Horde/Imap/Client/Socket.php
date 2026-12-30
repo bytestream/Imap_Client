@@ -1167,7 +1167,6 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
     protected function _openMailbox(Horde_Imap_Client_Mailbox $mailbox, $mode)
     {
         $c = $this->_capability();
-        $qresync = $c->isEnabled('QRESYNC');
 
         $cmd = $this->_command(
             ($mode == Horde_Imap_Client::OPEN_READONLY) ? 'EXAMINE' : 'SELECT'
@@ -1175,89 +1174,36 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             $this->_getMboxFormatOb($mailbox)
         );
         $pipeline = $this->_pipeline($cmd);
+        /* Ignore FETCH and VANISHED. They can belong to the previous mailbox
+         * (RFC 7162 [3.2.11]), and the new one is sync'd afterwards. */
+        $pipeline->data['select'] = true;
 
-        /* If QRESYNC is available, synchronize the mailbox. */
-        if ($qresync) {
-            $this->_initCache();
-            $md = $this->_cache->getMetaData($mailbox, null, array(self::CACHE_MODSEQ, 'uidvalid'));
-
-            /* CACHE_MODSEQ can be set but 0 (NOMODSEQ was returned). */
-            if (!empty($md[self::CACHE_MODSEQ])) {
-                if ($uids = $this->_cache->get($mailbox)) {
-                    $uids = $this->getIdsOb($uids);
-
-                    /* Check for extra long UID string. Assume that any
-                     * server that can handle QRESYNC can also handle long
-                     * input strings (at least 8 KB), so 7 KB is as good as
-                     * any guess as to an upper limit. If this occurs, provide
-                     * a range string (min -> max) instead. */
-                    if (strlen($uid_str = $uids->tostring_sort) > 7000) {
-                        $uid_str = $uids->range_string;
-                    }
-                } else {
-                    $uid_str = null;
-                }
-
-                /* Several things can happen with a QRESYNC:
-                 * 1. UIDVALIDITY may have changed.  If so, we need to expire
-                 * the cache immediately (done below).
-                 * 2. NOMODSEQ may have been returned. We can keep current
-                 * message cache data but won't be able to do flag caching.
-                 * 3. VANISHED/FETCH information was returned. These responses
-                 * will have already been handled by those response handlers.
-                 * 4. We are already synced with the local server in which
-                 * case it acts like a normal EXAMINE/SELECT. */
-                $cmd->add(new Horde_Imap_Client_Data_Format_List(array(
-                    'QRESYNC',
-                    new Horde_Imap_Client_Data_Format_List(array_filter(array(
-                        $md['uidvalid'],
-                        $md[self::CACHE_MODSEQ],
-                        $uid_str
-                    )))
-                )));
-            }
-
-            /* Let the 'CLOSED' response code handle mailbox switching if
-             * QRESYNC is active. */
-            if ($this->_selected) {
-                $pipeline->data['qresyncmbox'] = array($mailbox, $mode);
-            } else {
-                $this->_changeSelected($mailbox, $mode);
-            }
-        } else {
-            if (!$c->isEnabled('CONDSTORE') &&
-                $this->_initCache() &&
-                $c->query('CONDSTORE')) {
-                /* Activate CONDSTORE now if ENABLE is not available. */
-                $cmd->add(new Horde_Imap_Client_Data_Format_List('CONDSTORE'));
-                $c->enable('CONDSTORE');
-            }
-
-            $this->_changeSelected($mailbox, $mode);
+        if (!$c->isEnabled('CONDSTORE') &&
+            $this->_initCache() &&
+            $c->query('CONDSTORE')) {
+            /* Activate CONDSTORE now if ENABLE is not available. */
+            $cmd->add(new Horde_Imap_Client_Data_Format_List('CONDSTORE'));
+            $c->enable('CONDSTORE');
         }
+
+        $this->_changeSelected($mailbox, $mode);
 
         try {
             $this->_sendCmd($pipeline);
         } catch (Horde_Imap_Client_Exception_ServerResponse $e) {
-            // An EXAMINE/SELECT failure with a return of 'NO' will cause the
-            // current mailbox to be unselected.
-            if ($e->status === Horde_Imap_Client_Interaction_Server::NO) {
-                $this->_changeSelected(null);
-                $this->_mode = 0;
-                if (!$e->getCode()) {
-                    $e = new Horde_Imap_Client_Exception(
-                        Horde_Imap_Client_Translation::r("Could not open mailbox \"%s\"."),
-                        Horde_Imap_Client_Exception::MAILBOX_NOOPEN
-                    );
-                    $e->messagePrintf(array($mailbox));
-                }
+            /* After 'NO', no mailbox is selected. After 'BAD', the previous
+             * one can still be selected, so select again on next access. */
+            $this->_changeSelected(null);
+            $this->_mode = 0;
+            if ($e->status === Horde_Imap_Client_Interaction_Server::NO &&
+                !$e->getCode()) {
+                $e = new Horde_Imap_Client_Exception(
+                    Horde_Imap_Client_Translation::r("Could not open mailbox \"%s\"."),
+                    Horde_Imap_Client_Exception::MAILBOX_NOOPEN
+                );
+                $e->messagePrintf(array($mailbox));
             }
             throw $e;
-        }
-
-        if ($qresync) {
-            /* Mailbox is fully sync'd. */
-            $this->_mailboxOb()->sync = true;
         }
     }
 
@@ -2259,8 +2205,12 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
         Horde_Imap_Client_Tokenize $data
     )
     {
+        if (!$this->_selected || !empty($pipeline->data['select'])) {
+            return;
+        }
+
         /* There are two forms of VANISHED.  VANISHED (EARLIER) will be sent
-         * in a FETCH (VANISHED) or SELECT/EXAMINE (QRESYNC) call.
+         * in a FETCH (VANISHED) call.
          * If this is the case, we can go ahead and update the cache
          * immediately (we know we are caching or else QRESYNC would not be
          * enabled). HIGHESTMODSEQ information will be updated via the tagged
@@ -3141,7 +3091,8 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
         Horde_Imap_Client_Tokenize $data
     )
     {
-        if ($data->next() !== true) {
+        if (!empty($pipeline->data['select']) ||
+            $data->next() !== true) {
             return;
         }
 
@@ -3346,9 +3297,7 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
         /* MODSEQ issue: Oh joy. Per RFC 5162 (see Errata #1807), FETCH FLAGS
          * responses are NOT required to provide UID information, even if
-         * QRESYNC is explicitly enabled. Caveat: the FLAGS information
-         * returned during a SELECT/EXAMINE MUST contain UIDs so we are OK
-         * there.
+         * QRESYNC is explicitly enabled.
          * The good news: all decent IMAP servers (Cyrus, Dovecot) will always
          * provide UID information, so this is not normally an issue.
          * The bad news: spec-wise, this behavior cannot be 100% guaranteed.
@@ -3627,6 +3576,39 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
         }
 
         $pipeline->data['vanished'] = $this->getIdsOb();
+
+        return $this->_sendCmd($pipeline)->data['vanished'];
+    }
+
+    /**
+     */
+    protected function _fetchChanges($modseq, Horde_Imap_Client_Ids $ids)
+    {
+        $modifiers = new Horde_Imap_Client_Data_Format_List([
+            'CHANGEDSINCE',
+            new Horde_Imap_Client_Data_Format_Number($modseq)
+        ]);
+        $uids = $ids->split($this->_capability()->cmdlength);
+
+        if ($this->_capability()->isEnabled('QRESYNC')) {
+            $modifiers->add('VANISHED');
+
+            /* If the list is too long for one command, send a range. */
+            if (count($uids) > 1) {
+                $uids = [$ids->range_string];
+            }
+        }
+
+        $pipeline = $this->_pipeline();
+        $pipeline->data['vanished'] = $this->getIdsOb();
+
+        foreach ($uids as $val) {
+            $pipeline->add($this->_command('UID FETCH')->add([
+                $val,
+                new Horde_Imap_Client_Data_Format_List('FLAGS'),
+                $modifiers
+            ]));
+        }
 
         return $this->_sendCmd($pipeline)->data['vanished'];
     }
@@ -4298,19 +4280,36 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             }
         }
 
-        /* Update HIGHESTMODSEQ value. */
+        $mbox_ob = $this->_mailboxOb();
+        $modseq = null;
+
         if (!empty($pipeline->data['modseqs'])) {
             $modseq = max($pipeline->data['modseqs']);
-            $this->_mailboxOb()->setStatus(Horde_Imap_Client::STATUS_HIGHESTMODSEQ, $modseq);
-            /* CONDSTORE has not yet updated flag information, so don't update
-             * modseq yet. */
-            if ($this->_capability()->isEnabled('QRESYNC')) {
-                $this->_updateModSeq($modseq);
-            }
+            $mbox_ob->modseq = max($mbox_ob->modseq, $modseq);
+        }
+
+        /* Update HIGHESTMODSEQ value. If the server sends it, it has priority
+         * over the MODSEQs of single messages: They can be higher if the
+         * server delays the VANISHED response of an older change
+         * (RFC 7162 [6]). */
+        if (isset($pipeline->data['highestmodseq'])) {
+            $modseq = $pipeline->data['highestmodseq'];
+            $mbox_ob->setStatus(Horde_Imap_Client::STATUS_HIGHESTMODSEQ, $modseq);
+        } elseif ($modseq) {
+            $mbox_ob->setStatus(
+                Horde_Imap_Client::STATUS_HIGHESTMODSEQ,
+                max($modseq, $mbox_ob->getStatus(Horde_Imap_Client::STATUS_HIGHESTMODSEQ))
+            );
         }
 
         /* Update cache items. */
-        $this->_updateCache($pipeline->fetch);
+        $flags = $this->_updateCache($pipeline->fetch);
+
+        /* Without QRESYNC, only store the MODSEQ together with flags. */
+        if (!is_null($modseq) &&
+            ($flags || $this->_capability()->isEnabled('QRESYNC'))) {
+            $this->_updateModSeq($modseq);
+        }
 
         return $pipeline;
     }
@@ -4864,10 +4863,12 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
             case 'EXPUNGE':
                 // EXPUNGE response - RFC 3501 [7.4.1]
-                $this->_deleteMsgs($this->_selected, $this->getIdsOb($first, true), array(
-                    'decrement' => true,
-                    'pipeline' => $pipeline
-                ));
+                if ($this->_selected) {
+                    $this->_deleteMsgs($this->_selected, $this->getIdsOb($first, true), array(
+                        'decrement' => true,
+                        'pipeline' => $pipeline
+                    ));
+                }
                 $pipeline->data['expunge_seen'] = true;
                 break;
 
@@ -5034,12 +5035,12 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
         case 'HIGHESTMODSEQ':
             // Defined by RFC 7162 [3.1.2.1]
-            $pipeline->data['modseqs'][] = $rc->data[0];
+            $pipeline->data['highestmodseq'] = $rc->data[0];
             break;
 
         case 'NOMODSEQ':
             // Defined by RFC 7162 [3.1.2.2]
-            $pipeline->data['modseqs'][] = 0;
+            $pipeline->data['highestmodseq'] = 0;
             break;
 
         case 'MODIFIED':
@@ -5049,17 +5050,10 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
         case 'CLOSED':
             // Defined by RFC 7162 [3.2.11]
-            if (isset($pipeline->data['qresyncmbox'])) {
-                /* If there is any pending FETCH cache entries, flush them
-                 * now before changing mailboxes. */
-                $this->_updateCache($pipeline->fetch);
-                $pipeline->fetch->clear();
-
-                $this->_changeSelected(
-                    $pipeline->data['qresyncmbox'][0],
-                    $pipeline->data['qresyncmbox'][1]
-                );
-                unset($pipeline->data['qresyncmbox']);
+            if (!empty($pipeline->data['select'])) {
+                /* Discard the status of the previous mailbox. */
+                $this->_mailboxOb()->reset();
+                unset($pipeline->data['highestmodseq']);
             }
             break;
 
